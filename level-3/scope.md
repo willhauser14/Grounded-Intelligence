@@ -10,7 +10,7 @@
 - Guess at missing values or present a close address as a match
 
 ## Cleaning rules
-- Addresses: ignore case, extra spaces, and punctuation; treat St and Street as the same
+- Addresses: ignore case, extra spaces, and punctuation; treat St and Street, Rd and Road, Ave and Avenue, and Blvd and Boulevard as the same
 - City: ignore case
 - Blank heated_sqft or year_built: say "blank", never 0
 - Blank sale date and price: say "no recorded sale"
