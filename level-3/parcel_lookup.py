@@ -1,18 +1,48 @@
-"""Lookups for the Wake County parcel sample. Reads the CSV, never changes it."""
+"""Lookups for the Wake County parcel sample. Reads the parcels table in Neon.
 
-import csv
+Uses the read-only login PARCELS_READER_URL from level-3/.env, so it cannot change the data.
+"""
+
 import re
+from decimal import Decimal
 from pathlib import Path
 
-CSV_PATH = Path(__file__).with_name("parcel-sample-wake.csv")
+import psycopg
+from psycopg.rows import dict_row
+
+ENV_PATH = Path(__file__).with_name(".env")
 
 # Words treated as the same, per the cleaning rules in scope.md.
 SAME_WORD = {"street": "st", "road": "rd", "avenue": "ave", "boulevard": "blvd"}
 
 
-def _read_rows():
-    with open(CSV_PATH, newline="", encoding="utf-8-sig") as file:
-        return list(csv.DictReader(file))
+def _read_database_url():
+    if ENV_PATH.exists():
+        for line in ENV_PATH.read_text().splitlines():
+            name, _, value = line.partition("=")
+            value = value.strip().strip("\"'")
+            if name.strip() == "PARCELS_READER_URL" and value:
+                return value
+    raise RuntimeError("PARCELS_READER_URL is missing from level-3/.env")
+
+
+def _query(sql, values=()):
+    """Run one query and return its rows as dicts, with text values and "" for NULL."""
+    with psycopg.connect(
+        _read_database_url(), connect_timeout=15, row_factory=dict_row
+    ) as connection:
+        rows = connection.execute(sql, values).fetchall()
+    return [
+        {column: "" if value is None else _as_text(value) for column, value in row.items()}
+        for row in rows
+    ]
+
+
+def _as_text(value):
+    """Write a value the way the CSV does, such as 6.59 instead of 6.590."""
+    if isinstance(value, Decimal):
+        return format(value.normalize(), "f")
+    return str(value)
 
 
 def _clean_address(address):
@@ -62,7 +92,7 @@ def lookup_parcel_by_address(address: str) -> dict:
         - "multiple matches": more than one parcel has this address. Show them
           all; do not pick one.
 
-        Values are text, as written in the CSV. Blanks come back as "blank",
+        Values are text, as written in the county file. Blanks come back as "blank",
         "no recorded sale", or "no owner listed"; repeat those words and never
         turn them into 0. Give tax_district exactly as written, say its meaning
         is not documented in the README, and do not guess what it means.
@@ -72,7 +102,7 @@ def lookup_parcel_by_address(address: str) -> dict:
     if wanted:
         records = [
             _clean_record(row)
-            for row in _read_rows()
+            for row in _query("SELECT * FROM parcels ORDER BY pin")
             if _clean_address(row["site_address"]) == wanted
         ]
 
@@ -108,17 +138,20 @@ def list_parcels_over_acreage(acres: float) -> dict:
     Returns:
         A dict with "count" (how many parcels are over that size) and "parcels"
         (all of them, each with pin, site_address, city, zip, land_use, and
-        acreage as written in the CSV). If you show only some of the list, say
+        acreage as written in the county file). If you show only some of the list, say
         so and give the full count. For the rest of a parcel's record, look it
         up by address.
     """
-    columns = ("pin", "site_address", "city", "zip", "land_use", "acreage")
-    rows = [row for row in _read_rows() if float(row["acreage"]) > acres]
-    rows.sort(key=lambda row: float(row["acreage"]), reverse=True)
-    return {
-        "count": len(rows),
-        "parcels": [{column: row[column] for column in columns} for row in rows],
-    }
+    rows = _query(
+        """
+        SELECT pin, site_address, city, zip, land_use, acreage
+        FROM parcels
+        WHERE acreage > %s
+        ORDER BY acreage DESC, pin
+        """,
+        (Decimal(str(acres)),),
+    )
+    return {"count": len(rows), "parcels": rows}
 
 
 def count_parcels_by_land_use_and_zip(land_use: str, zip_code: str) -> dict:
@@ -145,7 +178,7 @@ def count_parcels_by_land_use_and_zip(land_use: str, zip_code: str) -> dict:
           "choices" lists the values the file does have. Say it is not in the
           file; do not report this as 0.
     """
-    rows = _read_rows()
+    rows = _query("SELECT land_use, zip FROM parcels")
     wanted_use = _clean_text(land_use)
     wanted_zip = zip_code.strip()
 

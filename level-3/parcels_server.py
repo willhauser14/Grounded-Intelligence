@@ -1,6 +1,7 @@
 """Local MCP server "parcels". Gives Claude Code the three lookups in parcel_lookup.py.
 
-Claude Code starts this file itself. Needs Python 3.10 or newer and the mcp package, version 2.
+Claude Code starts this file itself. Needs Python 3.10 or newer, the mcp package (version 2),
+and psycopg.
 """
 
 from mcp.server import MCPServer
